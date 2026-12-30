@@ -129,7 +129,9 @@ SOFTWARE.
         throw Error('请在目标设备运行 agy login');
       input={agent:'antigravity',host:input.host};
     }
-    const execution=name==='mindflow.getQuota' || name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
+    const localQuota=name==='mindflow.getLocalQuota';
+    if (localQuota && !canOpenDirectLogin(input?.host)) throw Error('请在本机查询额度');
+    const execution=localQuota || name==='mindflow.getQuota' || name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
     if (access) {
       if (!accessDashboard()) throw Error('仅限本机 Dashboard 管理直连权限');
       const write=name==='mindflow.setAccessMode';
@@ -148,7 +150,7 @@ SOFTWARE.
       throw new Error('Hub 连接中断。当前为本地只读预览，恢复后可继续操作');
     }
     let engineKey,selection;
-    if (execution && input?.agent!==undefined && ui.snap?.hubMode==='remote-bridged') {
+    if (execution && !localQuota && input?.agent!==undefined && ui.snap?.hubMode==='remote-bridged') {
       const {agent,...wire}=input;
       if (ui.snap.nativeOnly!==true || !accessDashboard() || input.includeChildren!==false ||
           !['codex','antigravity'].includes(agent) || Object.hasOwn(input,'accessLimit'))
@@ -174,7 +176,7 @@ SOFTWARE.
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
     // The local Dashboard waits up to 55 seconds for the macOS permission dialog.
-    const timeoutMs=name==='mindflow.setAccessMode' ? 65000 : directLogin ? 35000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
+    const timeoutMs=localQuota ? 20000 : name==='mindflow.setAccessMode' ? 65000 : directLogin ? 35000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.getQuota','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;

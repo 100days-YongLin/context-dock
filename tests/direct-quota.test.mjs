@@ -140,3 +140,62 @@ test('malformed CLI JSON does not expose stdout or discard independent results',
   assert.equal(q.codex.status,'missing')
   assert.ok(!JSON.stringify(q).includes(secret))
 })
+
+test('stalled cleanup cannot mask a ready peer or permanently pin subsequent manual reads',{timeout:30000},async t=>{
+  const {codex,agy,calls}=fixture(t)
+  codex({result:{rateLimits:limits}})
+  agy(usage)
+  // Block the first cleanup after the CLI returns, without touching real CLI data.
+  const {syncBuiltinESMExports}=await import('node:module')
+  const remove=fs.promises.rm
+  let stalled=false
+  const mock=t.mock.method(fs.promises,'rm',async(...args)=>{
+    await remove(...args)
+    if (!stalled) {
+      stalled=true
+      await new Promise(()=>{})
+    }
+  })
+  syncBuiltinESMExports()
+  try {
+    let now=Date.now()
+    t.mock.method(Date,'now',()=>now)
+    const first=await readDirectQuota()
+    assert.equal(stalled,true)
+    assert.deepEqual(Object.values(first).map(r=>r.status).sort(),['error','ready'])
+    assert.deepEqual(await readDirectQuota(),first)
+    assert.equal(calls().length,5)
+    now+=3100
+    const retry=await readDirectQuota()
+    assert.equal(retry.codex.status,'ready')
+    assert.equal(retry.antigravity.status,'ready')
+    assert.equal(calls().length,10)
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('local engine reads launch only the selected CLI and have independent, scoped caches',async t=>{
+  const {readEngineQuota}=await import('../mindflow-hub/direct-quota.mjs')
+  const {codex,agy,calls}=fixture(t)
+  codex({result:{rateLimits:limits}})
+  agy(usage)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  await assert.rejects(readEngineQuota('other'))
+  const read=()=>readEngineQuota('codex')
+  const [first,second]=await Promise.all([read(),read()])
+  assert.equal(first.status,'ready')
+  first.windows.length=0
+  assert.equal(second.windows.length,2)
+  assert.deepEqual(calls(),['app-server --stdio','initialize','initialized','account/rateLimits/read'])
+  now+=10000
+  assert.equal((await readEngineQuota('antigravity')).status,'ready')
+  assert.equal((await withWorkerHub({nativeCodex:true},()=>readEngineQuota('antigravity'))).status,'unsupported')
+  now+=6000
+  assert.equal((await read()).checkedAt,now)
+  assert.equal((await readEngineQuota('antigravity')).checkedAt,now-6000)
+  assert.equal(calls().filter(x=>x==='usage --json').length,1)
+  assert.equal(calls().filter(x=>x==='account/rateLimits/read').length,2)
+})

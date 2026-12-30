@@ -23,7 +23,7 @@ const desktopSnapshotActions=new Set([
 
 const accessActions=new Set(['mindflow.getAccessMode','mindflow.setAccessMode'])
 const openThreadAction='mindflow.openCodexThread'
-const executionActions=new Set([openThreadAction,'mindflow.getQuota','mindflow.executionCatalog','mindflow.configureExecution'])
+const executionActions=new Set([openThreadAction,'mindflow.getLocalQuota','mindflow.getQuota','mindflow.executionCatalog','mindflow.configureExecution'])
 const loginAction='mindflow.loginDirect'
 const MAX_BODY_BYTES = 36 * 1024 * 1024
 
@@ -32,6 +32,7 @@ export const READ_ONLY_ACTIONS = new Set([
   overviewAction, clientAction, browserAction, mobileName, loginAction, openThreadAction, ...accessActions,
   'vault.getSnapshot',
   'mindflow.getSnapshot',
+  'mindflow.getLocalQuota',
   'mindflow.getQuota',
   'mindflow.executionCatalog',
   'mindflow.readChat',

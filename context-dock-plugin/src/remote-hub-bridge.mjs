@@ -998,6 +998,8 @@ async function readSnapshotResponse(res,request) {
 }
 
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false,workerHub}={}) {
+  if (actionName==='mindflow.getLocalQuota')
+    throw Object.assign(Error('本机额度请求禁止转发'),{statusCode:403})
   if (actionName==='mindflow.openCodexThread') throw Error('仅限本机 Dashboard 打开 Codex')
   // MCP and mobile clients may also have a pinned Hub route. Only the
   // same-origin desktop handler can request an account quota through it.

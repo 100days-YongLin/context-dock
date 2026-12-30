@@ -249,7 +249,7 @@
     const times=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'});
     const dates=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
     const stamp=n=>Number.isSafeInteger(n) && n>=1e12 && n<1e13;
-    const notices=new Map([['unsupported','暂不支持查询'],['missing','未安装'],['signed-out','未登录'],['error','查询失败，请刷新重试']]);
+    const notices=new Map([['pending','正在查询…'],['unsupported','暂不支持查询'],['missing','未安装'],['signed-out','未登录'],['error','查询失败，请刷新重试']]);
     function engine(name,data) {
       const rows=[];
       if (data?.status==='ready' && Array.isArray(data.windows)) {
@@ -274,7 +274,7 @@
       return deviceHosts(snap).filter(h=>remote ? h.id!=='local' && (!h.kind || h.kind==='worker') : h.id==='local');
     }
     function signature() {
-      return JSON.stringify([ui.snap?.hubMode,ui.snap?.hubConfig?.hubUrl,devices().map(h=>[h.id,h.online,h.label])]);
+      return JSON.stringify([ui.snap?.hubMode,ui.snap?.hubConfig?.hubUrl,ui.snap?.hubConfig?.workerId,devices().map(h=>[h.id,h.online,h.label])]);
     }
     function dismiss(focus=true) {
       revision++;
@@ -284,7 +284,7 @@
       if (focus) button.focus({preventScroll:true});
     }
     ui.syncQuota=()=>{ if (panel.open && scope!==signature()) dismiss(false); };
-    async function query() {
+    async function query(event) {
       const host=hostSelect.value,seq=++revision;
       const selected=devices().find(h=>h.id===host);
       if (document.activeElement===refresh) hostSelect.focus({preventScroll:true});
@@ -294,7 +294,29 @@
         results.textContent=selected?'执行机离线，连接后再查询。':'暂无可查询的执行机。';
         return;
       }
-      results.textContent='正在查询，可能需要几秒…';
+      const current=()=>seq===revision && panel.open && scope===signature() && hostSelect.value===host;
+      const pending={status:'pending'};
+      const names={codex:'Codex',antigravity:'Antigravity'};
+      if (event?.currentTarget===refresh && results.dataset.host===host && results.children.length===2) {
+        for (const section of results.children) {
+          if (!section.querySelector('.quota-window')) section.querySelector('p').textContent='正在查询…';
+          else section.querySelector('h3').append(' · 刷新中');
+        }
+      } else {
+        results.innerHTML=engine('Codex',pending)+engine('Antigravity',pending);
+        results.dataset.host=host;
+      }
+      if (canOpenDirectLogin(host)) {
+        await Promise.all(Object.keys(names).map(async (agent,index)=>{
+          let reply;
+          try { reply=await callHub('mindflow.getLocalQuota',{host,agent}); } catch {}
+          if (!current()) return;
+          const item=reply?.host===host && reply[agent] || {status:'error'};
+          results.children[index].outerHTML=engine(names[agent],item);
+        }));
+        if (current()) refresh.disabled=false;
+        return;
+      }
       let data;
       try { data=await callHub('mindflow.getQuota',{host}); } catch {}
       if (seq!==revision || !panel.open) return;

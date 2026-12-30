@@ -42,10 +42,11 @@ const probeTimeout=17000,jobTimeout=22000
 export const quotaBridgeTimeout=26000
 
 // The engine owns the short cache, keyed by CLI, account home and native scope.
-export async function localQuota() {
+export async function localQuota(agent) {
   let timer
   try {
-    const probe=import('./direct-quota.mjs').then(m=>m.readDirectQuota())
+    const probe=import('./direct-quota.mjs').then(async m=>agent===undefined
+      ? m.readDirectQuota() : {[agent]:await m.readEngineQuota(agent)})
     const deadline=new Promise(resolve=>{timer=setTimeout(resolve,probeTimeout)})
     return safeQuota(await Promise.race([probe,deadline]))
   } catch { return safeQuota() }

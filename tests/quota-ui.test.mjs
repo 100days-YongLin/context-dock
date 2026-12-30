@@ -42,9 +42,10 @@ test('quota is an explicit per-device read, isolated from canvas and stale respo
       if (!req.url().endsWith('/api/request')) return route.abort()
       const {name,input}=req.postDataJSON()
       if (name==='mindflow.client' && input.op==='status') return route.fulfill({json:{ok:true,output:{bindings:[]}}})
-      if (name==='mindflow.getQuota') {
+      if (name==='mindflow.getQuota' || name==='mindflow.getLocalQuota') {
         calls.push(input)
-        const output=await respond(input.host)
+        const data=await respond(input.host,input.agent)
+        const output=name==='mindflow.getLocalQuota' && data?{host:data.host,[input.agent]:data[input.agent]}:data
         return route.fulfill({json:output?{ok:true,output}:{ok:false,error:'fixture-private'}})
       }
       if (!['mindflow.getSnapshot','mindflow.getHubConfig'].includes(name)) errors.push(name)
@@ -67,7 +68,8 @@ test('quota is an explicit per-device read, isolated from canvas and stale respo
     await see('剩余 16 次')
     assert.match(await result.innerText(),/12:30 重置/)
     assert.doesNotMatch(await result.innerText(),/fixture-private/)
-    assert.deepEqual(calls,[{host:narrow?'local':'studio'}])
+    const local=narrow?'local':'studio'
+    assert.deepEqual(calls,mode==='standalone'?[{host:'studio'}]:[{host:local,agent:'codex'},{host:local,agent:'antigravity'}])
     assert.equal(await host.locator('option').count(),narrow?1:3)
     assert.ok(await panel.evaluate(el=>[el,...el.querySelectorAll('header,label,#quota-results')].every(x=>x.scrollWidth<=x.clientWidth+1)))
     if (shots) await page.screenshot({path:shots+'/quota-'+mode+'.png'})
@@ -76,22 +78,39 @@ test('quota is an explicit per-device read, isolated from canvas and stale respo
     assert.equal(await btn.evaluate(el=>el===document.activeElement),true)
     assert.equal(await transform(),start)
     if (mode==='local') {
-      respond=async host=>{
-        await new Promise(resolve=>setTimeout(resolve,8100))
+      respond=async (host,agent)=>{
+        if (agent==='codex') await new Promise(resolve=>setTimeout(resolve,8100))
         return {...ready(host),codex:quota('error')}
       }
       await btn.click()
-      await see('正在查询，可能需要几秒…')
+      await see('剩余 16 次')
+      await see('正在查询…')
       await result.getByText('查询失败，请刷新重试').waitFor({timeout:12000})
       await see('剩余 16 次')
-      assert.equal(calls.length,2)
+      assert.equal(calls.length,4)
       await page.locator('#quota-close').click()
       return
     }
     if (mode!=='remote-bridged') return
+    let resume
+    respond=(host,agent)=>agent==='antigravity'?new Promise(resolve=>{resume=resolve}):{...ready(host),codex:quota('ready',{label:'每日',remainingPercent:65})}
+    await btn.click()
+    await see('剩余 65%')
+    resume(ready('studio'))
+    await see('剩余 16 次')
+    respond=(host,agent)=>agent==='codex'?new Promise(resolve=>{resume=resolve}):null
+    await refresh.click()
+    await see('查询失败，请刷新重试')
+    await see('剩余 65%')
+    assert.match(await result.innerText(),/刷新中/)
+    resume(ready('studio'))
+    await see('剩余 72%')
+    await page.keyboard.press('Escape')
     let release
-    respond=()=>new Promise(resolve=>{release=resolve})
-    await Promise.all([page.waitForRequest(req=>req.postData()?.includes('mindflow.getQuota')),btn.click()])
+    respond=(host,agent)=>agent==='codex'?new Promise(resolve=>{release=resolve}):ready(host)
+    await btn.click()
+    await see('剩余 16 次')
+    await see('正在查询…')
     assert.ok(release && await refresh.isDisabled())
     respond=host=>({host,codex:quota('signed-out'),antigravity:quota('unsupported')})
     await host.selectOption('mini')
@@ -104,7 +123,7 @@ test('quota is an explicit per-device read, isolated from canvas and stale respo
     assert.doesNotMatch(await result.innerText(),/72%/)
     await host.selectOption('sleep')
     await see('执行机离线，连接后再查询。')
-    assert.equal(calls.length,3)
+    assert.equal(calls.length,9)
     respond=()=>ready('studio')
     await host.selectOption('mini')
     await see('无法确认该设备的额度，请刷新重试。')

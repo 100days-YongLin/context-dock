@@ -198,3 +198,75 @@ test('desktop deadline also covers partial JSON after headers even when fetch ig
   assert.equal(requests,1)
   assert.equal(cancelled,true)
 })
+
+test('getLocalQuota is same-origin desktop only, scoped to this worker and never forwarded',async t=>{
+  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'local-quota-')))
+  const src=path.join(home,'src'),vault=path.join(home,'vault'),env=process.env
+  fs.mkdirSync(src)
+  fs.mkdirSync(vault)
+  process.env={HOME:home,TMPDIR:home,PATH:home,CONTEXT_DOCK_VAULT:vault,CONTEXT_DOCK_DISABLE_ORCA_DB:'1',
+    MINDFLOW_NATIVE_ONLY:'1',NODE_TEST_CONTEXT:'fixture'}
+  let dashboard,bridge
+  t.after(()=>{
+    bridge?.stopEmbeddedRemoteWorker()
+    dashboard?.stopDashboardServer()
+    process.env=env
+    fs.rmSync(home,{recursive:true,force:true})
+  })
+  const original=new URL('../context-dock-plugin/src/',import.meta.url)
+  for (const file of fs.readdirSync(original).filter(f=>f.endsWith('.mjs')))
+    fs.copyFileSync(new URL(file,original),path.join(src,file))
+  fs.copyFileSync(new URL('../mindflow-hub/direct-quota-rpc.mjs',import.meta.url),path.join(src,'direct-quota-rpc.mjs'))
+  fs.writeFileSync(src+'/mobile-cloud.mjs','export function createMobileCloud(){return {stop(){}}}')
+  fs.writeFileSync(src+'/direct-quota.mjs',`
+    export const calls=[],gate=Promise.withResolvers(),started=Promise.withResolvers()
+    export async function readEngineQuota(agent) {
+      calls.push(agent)
+      if (agent==='antigravity') { started.resolve();await gate.promise }
+      return {...${JSON.stringify(sample(30))}[agent],secret:'fixture-private'}
+    }`)
+  const load=file=>import(pathToFileURL(src+'/'+file+'.mjs'))
+  const probe=await load('direct-quota')
+  bridge=await load('remote-hub-bridge')
+  dashboard=await load('dashboard-server')
+  const {url}=await dashboard.ensureDashboardServer({preferredPort:0})
+  const action='mindflow.getLocalQuota',input={host:'local',agent:'codex'}
+  const {dispatchHubAction}=await load('action-router')
+  const request=globalThis.fetch
+  let forwarded=0
+  t.mock.method(globalThis,'fetch',async()=>{forwarded++;throw Error('unexpected remote request')})
+  async function post(args,headers={}) {
+    const res=await request(url+'/api/request',{method:'POST',signal:AbortSignal.timeout(3000),
+      headers:{origin:url,'content-type':'application/json','sec-fetch-site':'same-origin',...headers},
+      body:JSON.stringify({name:action,input:args})})
+    const body=await res.text()
+    assert.doesNotMatch(body,/fixture-private|fixture-only/)
+    if (res.ok) assert.equal(res.headers.get('cache-control'),'no-store')
+    return JSON.parse(body)
+  }
+  for (const extra of [{},{localDashboard:false},{localDashboard:true,clientOnly:true},{localDashboard:true,workerHub:{}}])
+    await assert.rejects(dispatchHubAction(action,input,extra),{statusCode:403})
+  for (const headers of [{origin:'null'},{via:'proxy'},{authorization:'Bearer fake'},{'sec-fetch-site':'cross-site'},{'x-forwarded-for':'local'}])
+    assert.equal((await post(input,headers)).ok,false)
+  for (const args of [{host:'local'},{agent:'codex'},{...input,agent:'other'},{...input,host:'auto'},
+    {...input,host:'desk'},{...input,token:'fixture-only'},[input]])
+    assert.equal((await post(args)).ok,false)
+  assert.deepEqual(probe.calls,[])
+  assert.deepEqual((await post(input)).output,{host:'local',codex:sample(30).codex})
+  const config={enabled:true,workerId:'desk',hubUrl:'http://127.0.0.1:1',token}
+  const bind=workerId=>fs.writeFileSync(vault+'/remote-hub.json',JSON.stringify({...config,workerId}))
+  bind('desk')
+  await assert.rejects(bridge.callRemoteHubIfEnabled(vault,action,input,{localDashboard:true,workerHub:config}),{statusCode:403})
+  for (const host of ['local','mini']) assert.equal((await post({...input,host})).ok,false)
+  const agy={host:'desk',agent:'antigravity'}
+  const slow=post(agy)
+  await Promise.race([probe.started.promise,slow.then(()=>{throw Error('missing probe')})])
+  assert.deepEqual((await post({...input,host:'desk'})).output,{host:'desk',codex:sample(30).codex})
+  bind('other')
+  probe.gate.resolve()
+  assert.equal((await slow).ok,false)
+  bind('desk')
+  assert.deepEqual((await post(agy)).output,{host:'desk',antigravity:sample(30).antigravity})
+  assert.deepEqual(probe.calls,['codex','antigravity','codex','antigravity'])
+  assert.equal(forwarded,0)
+})

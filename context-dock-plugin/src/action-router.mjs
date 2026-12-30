@@ -140,6 +140,20 @@ end run`
 async function dashboardExecution(vaultDir,action,input,extra) {
   if (extra.localDashboard!==true || extra.clientOnly || extra.workerHub)
     throw Object.assign(Error('仅限本机 Dashboard 选择执行设备'),{statusCode:403})
+  if (action==='mindflow.getLocalQuota') {
+    if (!input || Array.isArray(input) || Object.keys(input).length!==2 ||
+        !Object.hasOwn(input,'host') || !Object.hasOwn(input,'agent') ||
+        !['codex','antigravity'].includes(input.agent)) throw Error('请选择本机额度引擎')
+    const host=quotaHost({host:input.host}),agent=input.agent
+    const cfg=readRemoteHubConfig(vaultDir)
+    if (cfg.enabled ? host==='local' || host!==cfg.workerId : host!=='local')
+      throw Object.assign(Error('仅可查询本机执行设备'),{statusCode:403})
+    const result=await localQuota(agent)
+    const current=readRemoteHubConfig(vaultDir)
+    if (getMountedVaultDir()!==vaultDir || ['enabled','hubUrl','token','workerId'].some(k=>cfg[k]!==current[k]))
+      throw Error('工作区或连接已切换，请刷新')
+    return {host,[agent]:safeQuota(result)[agent]}
+  }
   if (action==='mindflow.getQuota') {
     const host=quotaHost(input)
     const cfg=readRemoteHubConfig(vaultDir)
@@ -206,6 +220,7 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
   switch (action) {
     case 'mindflow.loginDirect':
       return dashboardLogin(vaultDir,payload,extra)
+    case 'mindflow.getLocalQuota':
     case 'mindflow.getQuota':
     case 'mindflow.executionCatalog':
     case 'mindflow.configureExecution':

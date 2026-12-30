@@ -10,8 +10,8 @@ import {nativeWorker} from './direct-worker-mcp.mjs'
 
 const run=promisify(execFile)
 const testing=!!process.env.NODE_TEST_CONTEXT
-// Leave room for RPC child cleanup before the outer 18 s device deadline.
-const timeout=15000
+// Allow RPC child cleanup, then settle each engine before the 17 s local RPC deadline.
+const timeout=15000,probeLimit=timeout+1200
 const signedOut=/please (?:sign|log) in|not (?:signed|logged) in|unauthorized|authentication required|please run agy login|请先在本机登录引擎/i
 const unsupported=/unknown (?:command|flag)|unrecognized (?:command|option)|method not found|not supported/i
 const result=(status,windows=[])=>({status,windows,checkedAt:Date.now()})
@@ -79,7 +79,17 @@ async function agyQuota(file,cwd,env) {
   return result(windows.length?'ready':'unsupported',windows)
 }
 
+// A CLI timeout alone cannot bound inherited pipes or awaited filesystem
+// cleanup. A stuck probe must neither mask its peer nor pin the shared cache.
 async function probe(file,read) {
+  let timer
+  try {
+    const deadline=new Promise(resolve=>{timer=setTimeout(()=>resolve(result('error')),probeLimit)})
+    return await Promise.race([readEngine(file,read),deadline])
+  } finally { clearTimeout(timer) }
+}
+
+async function readEngine(file,read) {
   if (!file) return result('missing')
   let cwd
   try {
@@ -105,6 +115,27 @@ function binary(name) {
   } catch {}
 }
 
+// A local panel may request just one engine. Coalesce with an existing
+// probe for that engine only, never resolve or launch the other executable.
+const engines=new Map()
+export async function readEngineQuota(agent) {
+  if (!['codex','antigravity'].includes(agent)) throw Error('无效的额度引擎')
+  const restricted=nativeWorker()
+  if (restricted && agent==='antigravity') return result('unsupported')
+  const codex=agent==='codex',file=binary(codex?'codex':'agy')
+  const key=JSON.stringify([process.env.HOME,process.env.CODEX_HOME,file,restricted])
+  let entry=engines.get(agent)
+  if (entry?.key!==key || Date.now()>=entry.expires) {
+    entry={key,expires:Date.now()+probeLimit}
+    entry.pending=probe(file,codex?codexQuota:agyQuota).then(row=>{
+      entry.expires=Date.now()+(row.status==='error'?3000:15000)
+      return row
+    })
+    engines.set(agent,entry)
+  }
+  return structuredClone(await entry.pending)
+}
+
 let cache
 // Only called by an explicit device request. No timers, heartbeat polling or
 // disk cache. Concurrent callers share the probe but never a mutable response.
@@ -113,7 +144,7 @@ export async function readDirectQuota() {
   const agy=restricted?undefined:binary('agy')
   const key=JSON.stringify([process.env.HOME,process.env.CODEX_HOME,codex,agy,restricted])
   if (cache?.key!==key || Date.now()>=cache.expires) {
-    const entry=cache={key,expires:Infinity}
+    const entry=cache={key,expires:Date.now()+probeLimit}
     entry.pending=Promise.all([probe(codex,codexQuota),restricted?result('unsupported'):probe(agy,agyQuota)])
       .then(([codex,antigravity])=>{
         entry.expires=Date.now()+([codex,antigravity].some(r=>r.status==='error')?3000:15000)

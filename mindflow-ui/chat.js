@@ -155,7 +155,8 @@
     if (chatState==='interrupted' && !stopped(entries.at(-1))) blocks.push(stopNote);
     if (notice) blocks.push(`<div class="chat-progress">${notice}
       <button type="button" class="mini-tool" data-chat="verify">刷新核查</button></div>`);
-    if (chatState==='offline') blocks.push('<div class="sys-note-pill" role="status">设备离线 · 显示已读取的记录，连接后自动更新</div>');
+    if (chatState==='offline') blocks.push('<div class="sys-note-pill" role="status">'+
+      (entries.length?'设备离线 · 显示已读取的记录，连接后自动更新':'设备离线 · 暂未读取到记录，连接后自动重试')+'</div>');
     if (!blocks.length && !progress) return '<div class="history-empty">暂无消息。</div>';
     if (progress) blocks.push(`<div class="chat-progress chat-working">${ICONS.spinner} 正在处理…
       ${allowStop ? `<button type="button" class="chat-stop-inline" data-action="stop-inspector-prompt">${ICONS.stop}<span>停止</span></button>` : ''}
@@ -685,7 +686,7 @@
     // Keep the preview out of the authoritative history, approvals and send path.
     function previewWhileWaiting(seq) {
       const hub=ui.snap.hubConfig;
-      if (node.runtime!=='direct' || !hub?.localChatPreview || !hub.connected ||
+      if (localChatTarget(node) || node.runtime!=='direct' || !hub?.localChatPreview || !hub.connected ||
           hub.workerId!==(node.sessionHost || node.host) || !accessDashboard() ||
           box.previewPending===seq || (box.previewSeq===seq && Date.now()-box.previewAt<1000)) return;
       box.previewPending=box.previewSeq=seq;
@@ -728,13 +729,19 @@
     }
     try {
       if (!older && (busy || switching || opening || resume)) previewWhileWaiting(reqSeq);
-      const next = await callHub('mindflow.readChat', {
+      const next = await readInspectorHistory(node, {
         pageId:page.id,nodeId:node.id,sessionHost:node.sessionHost || node.host,expectedSessionId:node.orcaSessionId,
         cursor:older ? box.history.cursor : undefined
-      });
+      },box.history,()=>reqSeq===ui.chatReqSeq && stream===box.dataset.stream && ui.inspectorOpen);
       if (reqSeq !== ui.chatReqSeq || stream!==box.dataset.stream) return;
       if (next.orcaSessionId && next.orcaSessionId!==node.orcaSessionId) throw Error('会话已切换，请刷新');
       if (older && next.state==='offline' && !next.entries?.length) throw Error('设备离线，暂时不能加载更早记录');
+      if (!older && !next.entries?.length && next.state!=='offline' && box.history?.entries?.length &&
+          next.epoch && next.epoch===box.history.epoch) {
+        box.retryRead=true;
+        box.checkedAt=Date.now();
+        return;
+      }
       const observed=box.previewRevision;
       if (!older && observed && observed.epoch===next.epoch &&
           next.updatedAt<observed.updatedAt && next.state!=='offline') {
@@ -756,10 +763,11 @@
         if (next.sessionOccupied && !current.sessionBlocked &&
             (!box.history?.sessionOccupied || box.history.failureKey!==next.failureKey)) scheduleDebouncedReload();
         // Ignore a transcript sampled before a newer snapshot changed this session.
-        chat.state=changed ? current.liveState : syncChatState(owner,current,next.state,next);
+        chat.state=next.local && (ui.hubDisconnected || current.liveState==='offline')
+          ? next.state : changed ? current.liveState : syncChatState(owner,current,next.state,next);
       } else chat.state=current.liveState;
       // Offline archives can be empty or older than the mounted transcript.
-      if (!older && (next.state==='offline' || chat.state==='offline')) {
+      if (!older && !next.local && (next.state==='offline' || chat.state==='offline')) {
         if (box.previewRevision) chat={...box.previewRevision};
         else if (box.history?.entries?.length) chat={...box.history};
         chat.state='offline';
@@ -772,7 +780,7 @@
           !chat.entries.some(e=>e.kind==='error' && e.ordinal===chat.journal?.errorEntry?.ordinal)) {
         chat.entries.push(chat.journal?.errorEntry || {kind:'error',text:chat.lastError || current.lastError || '未能完成此回复'});
       }
-      box.retryRead=chat.state==='offline';
+      box.retryRead=chat.state==='offline' || !!(next.local && ui.hubDisconnected);
       if (!box.retryRead || (chat.entries.length && !box.previewRevision)) box.history=chat;
       directCommands.refresh();
       if (previousState===current.liveState) trackChanges();

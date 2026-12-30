@@ -121,7 +121,7 @@ export function revision(sid) {
 // Saves publish a complete record by rename. Read an immutable snapshot
 // without contending with unrelated writers. Recovery still needs the lock.
 let latest
-export function historySnapshot(sid,cursor,project) {
+export function historySnapshot(sid,cursor,project,{readOnly=false}={}) {
   if (!isDirectSid(sid)) throw Error('无效的直连会话')
   const dir=root()
   if (!dir) throw Error('本机没有该直连会话')
@@ -129,11 +129,13 @@ export function historySnapshot(sid,cursor,project) {
   const st=fs.lstatSync(file,{bigint:true,throwIfNoEntry:false})
   if (!st) throw Error('本机没有该直连会话')
   if (!st.isFile()) throw Error('直连记录不可用')
+  if (readOnly && (st.nlink!==1n || st.mode & 0o077n || process.getuid && st.uid!==BigInt(process.getuid())))
+    throw Error('本机直连记录权限异常')
   const stamp=[file,st.dev,st.ino,st.ctimeNs,st.mtimeNs,st.size].join(':')
   if (!cursor && latest?.stamp===stamp) return structuredClone(latest.value)
   const data=load(dir,sid,st)
   if (data.active || data.state==='working' || data.state==='waiting')
-    return owned.has(sid)?project(data):transaction(sid,project)
+    return readOnly || owned.has(sid)?project(data):transaction(sid,project)
   const value=project(data)
   // Retain just one bounded projection, never the transcript or attachment checks.
   if (!cursor && st.size<=32*1024*1024 && JSON.stringify(value).length<=512*1024)

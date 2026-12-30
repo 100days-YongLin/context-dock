@@ -183,7 +183,7 @@ export function directAgents() {
   })
 }
 
-export async function directHistory(sid,cursor,vaultDir=process.env.CONTEXT_DOCK_VAULT) {
+export async function directHistory(sid,cursor,vaultDir=process.env.CONTEXT_DOCK_VAULT,{readOnly=false}={}) {
   const {page,imported,cwd}=historySnapshot(sid,cursor,d=>{
     if (cursor && (cursor.epoch!==d.epoch || !Number.isSafeInteger(cursor.before) ||
         cursor.before<1 || cursor.before>d.entries.length+1)) throw Error('直连历史位置已变更，请刷新')
@@ -193,7 +193,7 @@ export async function directHistory(sid,cursor,vaultDir=process.env.CONTEXT_DOCK
       entries:d.entries.slice(start,end),
       pendingQuestion:cursor?null:d.pendingQuestion,cursor:start?{epoch:d.epoch,before:start+1}:null}
     return {page,cwd:sessionDirectory(d),imported:d.migration ? d.migration.entryCount-start : 0}
-  })
+  },{readOnly})
   // Reapply the local-only property after cloning. Never send cwd over the wire.
   Object.defineProperty(page,'cwd',{value:cwd})
   page.entries=markMissingUploads(page.entries,imported,vaultDir)

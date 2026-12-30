@@ -95,6 +95,7 @@ test('concurrent desktop snapshots share a compressed response only while in fli
     body:JSON.stringify({name:'mindflow.getSnapshot',input})})).json()
   const results=await Promise.all([call(),call(),call()])
   assert.equal(reads.length,1)
+  assert.ok(results.every(r=>r.output?.hubConfig?.localChatHistory===true && r.output.hubConfig.workerId==='pc'))
   assert.match(reads[0].encoding,/br/)
   assert.ok(results.every(r=>r.output?.sample.length===sample.length && r.output.hubMode==='remote-bridged'))
   t.diagnostic('concurrent reads 3 -> '+reads.length+', raw bytes '+payload.length+', br bytes '+bytes.length)
@@ -114,6 +115,8 @@ test('concurrent desktop snapshots share a compressed response only while in fli
   malformed=true
   const offline=await call()
   assert.equal(offline.output.remoteUnavailable,true)
+  assert.equal(offline.output.hubConfig.localChatHistory,true)
+  assert.equal(offline.output.hubConfig.workerId,'pc')
   assert.deepEqual(offline.output.pages,[])
   assert.equal(fs.readFileSync(graph,'utf8'),local)
   assert.equal((await call({refreshDirect:true})).ok,false)

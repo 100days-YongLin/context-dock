@@ -392,3 +392,9 @@
 #command-menu button { flex:none; min-height:37px; font-size:13px; }
 #command-menu code { min-width:9em; font:600 13px var(--mono); }
 @media(pointer:coarse) { #command-menu button { min-height:44px; } }
+
+  /* Leave room for the copy/edit controls positioned below each message. */
+  @media (min-width:769px) {
+    #ins-messages { gap:8px; padding-block:14px; }
+    #ins-messages .msg-card { margin-bottom:18px; line-height:1.55; }
+  }

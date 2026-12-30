@@ -129,6 +129,9 @@ SOFTWARE.
         throw Error('请在目标设备运行 agy login');
       input={agent:'antigravity',host:input.host};
     }
+    const localHistory=name==='mindflow.readLocalChat';
+    if (localHistory && (!clientLocal(ui.snap) || window.top!==window.self ||
+        input?.sessionHost!==ui.snap.hubConfig?.workerId)) throw Error('仅限本机查看记录');
     const localQuota=name==='mindflow.getLocalQuota';
     if (localQuota && !canOpenDirectLogin(input?.host)) throw Error('请在本机查询额度');
     const execution=localQuota || name==='mindflow.getQuota' || name==='mindflow.executionCatalog' || name==='mindflow.configureExecution';
@@ -176,7 +179,7 @@ SOFTWARE.
     // Both native pickers wait up to 120 seconds. Allow the bridge time to return cancellation.
     const nativePicker=name==='vault.pickFiles' || name==='vault.pickFolder';
     // The local Dashboard waits up to 55 seconds for the macOS permission dialog.
-    const timeoutMs=localQuota ? 20000 : name==='mindflow.setAccessMode' ? 65000 : directLogin ? 35000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
+    const timeoutMs=localHistory ? 5000 : localQuota ? 20000 : name==='mindflow.setAccessMode' ? 65000 : directLogin ? 35000 : dispatch ? dispatchTimeout : nativePicker ? 125000 :
       isOrcaFrame ? 45000 : client ? clientTimeout(input.op) : name==='mindflow.getSnapshot' && (!ui.snap || input?.forceCatalog) ? 45000 :
       ['mindflow.getQuota','mindflow.testBotTarget','mindflow.createCanvasFileNode','mindflow.inspectFeishuResource',
         'mindflow.stopNode','mindflow.spawnSubagent','feishu.addUrl'].includes(name) ? 35000 : 16000;
@@ -196,8 +199,8 @@ SOFTWARE.
     }
     if (isOrcaFrame) return checked(await window.orca.plugin.request('hub.action',{name,input},{timeoutMs}));
     const resp = await fetch('/api/request', {
-      redirect: desktopThread || directLogin || access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
-      ...((desktopThread || directLogin || mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
+      redirect: localHistory || desktopThread || directLogin || access || execution || dispatch || browser || client || mobile || name==='mindflow.hzpjOverview'?'error':'follow',
+      ...((localHistory || desktopThread || directLogin || mobile || access || execution) && {mode:'same-origin',cache:'no-store'}),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),

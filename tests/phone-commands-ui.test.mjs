@@ -14,20 +14,24 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
   const browser=await launchChromium()
   t.after(()=>browser.close())
   async function fixture(t,{mobile=false,hub=false,width=mobile?375:1440,agent='codex',running=false,question=null,
-    preview=false,catalog,commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false,stopTurnId}={}) {
+    preview=false,localHistory=false,catalog,commands=['goal','compact','unsafe'],claim=false,light=false,ttl=900000,empty=false,stopTurnId}={}) {
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width,height:width===375?730:880},
       colorScheme:light?'light':'dark',hasTouch:mobile,isMobile:mobile})
     t.after(()=>context.close())
     const snap=sampleSnapshot(),page=snap.pages[0],node=page.nodes[0]
     snap.hubMode=hub?'standalone':'local'
-    if (preview) {
+    if (preview || localHistory) {
       snap.hubMode='remote-bridged'
-      snap.hubConfig={localChatPreview:true,workerId:'local',connected:true}
+      snap.hubConfig={localChatPreview:true,localChatHistory:localHistory,workerId:localHistory?'desk':'local',connected:true}
     }
     snap.pages=[page];page.nodes=[node];page.title='StarNote · 版本发布';snap.tabLabels={}
     Object.assign(snap.catalog.hosts[0],{label:'演示 Mac',directCommandCatalog:{codex:catalog},directEngines:{codex:true,antigravity:true}})
     Object.assign(node,{parentId:null,title:'离线编辑验收',runtime:'direct',agent,model:'default',host:'local',stopTurnId,
       prompt:'',note:'',orcaSessionId:sid,liveState:question?'waiting':running?'working':'done',hasPendingQuestion:!!question})
+    if (localHistory) {
+      node.host=node.sessionHost='desk'
+      snap.catalog.hosts[0].id='desk'
+    }
     const chat={state:node.liveState,commands,pendingQuestion:question,orcaSessionId:sid,
       entries:[{ordinal:1,role:'user',text:'检查离线保存'},{ordinal:2,role:'assistant',text:'已通过 8 项检查。还有 1 项待确认。'}]}
     const pairing={running:false,addresses:[{address:'10.0.0.2',label:'en1'},{address:'192.168.8.2',label:'en0 · 192.168.8.2'}],devices:[]}
@@ -48,6 +52,8 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
       const {name,input}=body
       const reply=output=>r.fulfill({json:{ok:true,output,...(mobile && {remainingMs:ttl})}})
       if (name==='mindflow.client') return reply({agents:[],bindings:[]})
+      if (name==='mindflow.readLocalChat') return flags.disk(input,reply,chat)
+      if (name==='mindflow.getSnapshot' && flags.hubDown) return r.abort()
       if (name==='mindflow.getSnapshot' || input.op==='selectNode') return reply(snap)
       if (name==='mindflow.readChat') {
         if (flags.history) return flags.history(input,reply,chat)
@@ -121,6 +127,35 @@ test('isolated mobile pairing, conversation and native command UI',{skip:process
     await p.click('[data-mobile=start]')
     await p.waitForSelector('.mobile-qr')
     assert.deepEqual(calls.filter(c=>c.op!=='status').map(c=>c.op),['start','reject','start'])
+  })
+  await t.test('local desktop fills sparse pages and keeps reading when the Hub drops',async t=>{
+    const {p,flags,open}=await fixture(t,{localHistory:true,running:true})
+    let remote=0,older=0,missing=false
+    flags.history=(_,reply)=>{remote++;return reply({state:'offline',entries:[]})}
+    flags.disk=(input,reply,chat)=>{
+      assert.equal(input.sessionHost,'desk')
+      if (missing) return reply({local:false})
+      const base={local:true,agent:'codex',state:'working',epoch:'e',orcaSessionId:sid,updatedAt:Date.now()}
+      if (input.cursor) {
+        older++
+        return reply({...base,entries:chat.entries,cursor:null})
+      }
+      return reply({...base,cursor:{epoch:'e',before:3},entries:[
+        {ordinal:3,role:'assistant',text:flags.hubDown?'断线后新增回复':'本机回复'}]})
+    }
+    await open()
+    await p.getByText('本机回复').first().waitFor()
+    assert.equal(remote,0)
+    assert.equal(older,1)
+    flags.hubDown=true
+    await p.getByText('断线后新增回复').first().waitFor({timeout:9000})
+    await p.waitForTimeout(2200)
+    missing=true
+    await p.waitForTimeout(2200)
+    assert.match(await p.innerText('#ins-messages'),/已通过 8 项检查/)
+    assert.match(await p.innerText('#ins-messages'),/断线后新增回复/)
+    assert.equal(remote,0)
+    assert.equal(older,1)
   })
   await t.test('local transcript displays while Hub read is blocked and Hub then reconciles',async t=>{
     const {p,open,flags}=await fixture(t,{preview:true})

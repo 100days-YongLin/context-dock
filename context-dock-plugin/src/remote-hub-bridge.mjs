@@ -151,6 +151,7 @@ export function getHubConfig(vaultDir = getMountedVaultDir()) {
     workerName: cfg.workerName,
     connected: cfg.enabled ? liveBridgeStatus.connected : false,
     localChatPreview:true,
+    localChatHistory:true,
     lastError: cfg.enabled ? liveBridgeStatus.error : ''
   }
 }
@@ -598,6 +599,7 @@ function createEmbeddedConnector(cfg, vaultDir) {
     unregistered(){telemetry.reset()},
     failed(error) {
       telemetry.reset(error)
+      if (routes?.key===key && ['HTTP 401','HTTP 403'].includes(error)) routes.at=0
       liveBridgeStatus={connected:false,error}
     }
   })
@@ -807,6 +809,8 @@ function rememberRoutes(scope,snapshot,key) {
     if (previous || bindings.has(node.orcaSessionId)) conflicts.add(node.orcaSessionId)
     bindings.add(node.orcaSessionId)
     nodes.set(JSON.stringify([page.id,node.id]),{
+      historyConflict:!!(node.kind==='resource' || node.readOnly || node.executionPending ||
+        node.launchedAgent && node.launchedAgent!==node.agent),
       blocked:!!(node.executionPending || node.sessionBlocked || node.readOnly || node.messageQueue?.length ||
         node.hasPendingQuestion || node.busy || node.steerTurnId || node.stopTurnId ||
         node.launchedAgent && node.launchedAgent!==node.agent),
@@ -835,7 +839,7 @@ async function localChatPreview(input,cfg,vaultDir) {
   if (!route?.direct || route.plan || route.sid!==sid || route.host!==cfg.workerId ||
       input.sessionHost!==cfg.workerId || known.agents.get(sid)?.host!==cfg.workerId) return miss
   try {
-    const chat=await directHistory(sid,undefined,vaultDir)
+    const chat=await directHistory(sid,undefined,vaultDir,{readOnly:true})
     if (routes!==known || activeConnector?.key!==key || chat.agent!==route.agent) return miss
     const {entries,epoch,updatedAt,orcaSessionId,cursor}=chat
     return {preview:true,entries,epoch,updatedAt,orcaSessionId,cursor}
@@ -867,6 +871,51 @@ export function localCodexRoute(vault,cfg,{pageId,nodeId,expectedSessionId:sid,s
       live?.host!==sessionHost || live.agent!=='codex' || live.runtime!=='direct' ||
       live.busy || live.hasPendingQuestion || node.state!==live.state) return
   return {state:node.state,workDir:node.workDir,sessionDir:live.workDir}
+}
+
+// This path consumes only the last authenticated route. Reading the disk
+// never extends trust, refreshes a connector or recovers an abandoned lease.
+async function localChatHistory(input,cfg,vault) {
+  const miss={local:false}
+  if (!input || typeof input!=='object' || Array.isArray(input) ||
+      Object.keys(input).some(k=>!['pageId','nodeId','expectedSessionId','sessionHost','cursor'].includes(k)) ||
+      !['pageId','nodeId','sessionHost'].every(k=>typeof input[k]==='string' && input[k].trim() && input[k].length<=256) ||
+      !isDirectSid(input.expectedSessionId)) return miss
+  const {pageId,nodeId,expectedSessionId:sid,sessionHost,cursor}=input
+  if (cursor!=null && (typeof cursor!=='object' || Array.isArray(cursor) || Object.keys(cursor).length!==2 ||
+      typeof cursor.epoch!=='string' || !cursor.epoch || !Number.isSafeInteger(cursor.before) || cursor.before<1)) return miss
+  const known=routes,key=connectorKey(cfg,vault)
+  function current(config) {
+    const age=Date.now()-known?.at
+    return config.enabled && config.token && config.hubUrl && getMountedVaultDir()===vault &&
+      connectorKey(config,vault)===key && activeConnector?.key===key && routes===known &&
+      known?.key===key && known.at>0 && age>=0 && age<=(liveBridgeStatus.connected?15000:300000)
+  }
+  if (!current(cfg) || sessionHost!==cfg.workerId || ['auto','local'].includes(sessionHost) ||
+      known.conflicts.has(sid)) return miss
+  const route=known.nodes.get(JSON.stringify([pageId,nodeId])),live=known.agents.get(sid)
+  if (!route?.direct || route.plan || route.historyConflict || route.sid!==sid ||
+      !['codex','antigravity'].includes(route.agent) || route.host!==sessionHost ||
+      route.owners.some(h=>h && h!==sessionHost) || live?.host!==sessionHost ||
+      live.runtime!=='direct' || live.agent!==route.agent) return miss
+  function directory(dir) {
+    if (!path.isAbsolute(dir) || !fs.statSync(dir).isDirectory()) throw Error()
+    return fs.realpathSync(dir)
+  }
+  try {
+    const cwd=directory(route.workDir)
+    if (directory(live.workDir)!==cwd) return miss
+    const chat=await directHistory(sid,cursor,vault,{readOnly:true})
+    if (!current(readRemoteHubConfig(vault)) || chat.agent!==route.agent ||
+        chat.orcaSessionId!==sid || directory(chat.cwd)!==cwd) return miss
+    // Keep the native command catalog and model selection on every page.
+    // Never spread the runtime summary (approval keys and stop tokens).
+    const {entries,epoch,updatedAt,orcaSessionId,agent,state,commands,commandsKnown}=chat
+    const label=value=>typeof value==='string' && value.length<=512 && !/[\x00-\x1f\x7f]/.test(value)?value:''
+    return {local:true,entries,epoch,updatedAt,orcaSessionId,cursor:chat.cursor,agent,state,
+      runtime:'direct',commands,commandsKnown,model:label(chat.model),
+      actualModel:label(chat.actualModel),effort:label(chat.effort)}
+  } catch { return miss }
 }
 
 async function tryLocalSession(type,input,cfg,vaultDir,scope,localDashboard) {
@@ -998,6 +1047,11 @@ async function readSnapshotResponse(res,request) {
 }
 
 export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {clientOnly=false,localDashboard=false,workerHub}={}) {
+  if (actionName==='mindflow.readLocalChat') {
+    if (localDashboard!==true || clientOnly || workerHub)
+      throw Object.assign(Error('本机历史请求禁止转发'),{statusCode:403})
+    return localChatHistory(input,readRemoteHubConfig(vaultDir),vaultDir)
+  }
   if (actionName==='mindflow.getLocalQuota')
     throw Object.assign(Error('本机额度请求禁止转发'),{statusCode:403})
   if (actionName==='mindflow.openCodexThread') throw Error('仅限本机 Dashboard 打开 Codex')
@@ -1082,6 +1136,8 @@ export async function callRemoteHubIfEnabled(vaultDir, actionName, input = {}, {
     } finally {
       if (timer) clearTimeout(timer)
     }
+    if (!workerHub && (res.status===401 || res.status===403) && routes?.key===connectorKey(cfg,vaultDir))
+      routes.at=0
     if (!res.ok || !parsed || parsed.ok===false) throw Error(parsed?.error || 'Hub 请求失败 (HTTP '+res.status+')')
     out=parsed.output
     if (type==='getSnapshot' && !Array.isArray(out?.pages)) throw Error('Hub 快照不完整')

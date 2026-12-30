@@ -824,7 +824,8 @@
 
   let hiddenSnapDirty = false;
   async function refreshVisibleChat(resume=false) {
-    if (document.hidden || !ui.inspectorOpen || ui.hubDisconnected || ui.snap?.remoteUnavailable) return;
+    if (document.hidden || !ui.inspectorOpen || ui.snap?.remoteUnavailable) return;
+    if (ui.hubDisconnected && !localChatTarget(activePage()?.nodes.find(n=>n.id===ui.inspectorNodeId))) return;
     try {
       await refreshInspectorChat(false,false,false,resume);
     } catch (err) {
@@ -1069,7 +1070,7 @@
         }
         // The snapshot lane refreshes changed bindings. Keep an independent
         // history tick for running turns even if the snapshot is slow.
-        if (current && !offline) void refreshVisibleChat();
+        if (current && (!offline || localChatTarget(current))) void refreshVisibleChat();
         delay=Math.min(running ? 1250 : 3000,interval-(lastTick-lastSnapshot));
       } finally {
         schedule(delay);

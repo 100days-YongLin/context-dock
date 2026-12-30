@@ -689,6 +689,10 @@ export async function dispatchHubAction(action, payload = {}, extra = {}) {
       return { ...localSnap, hubConfig: getHubConfig(vaultDir) }
     }
 
+    case 'mindflow.readLocalChat':
+      if (extra.localDashboard!==true || extra.clientOnly || extra.workerHub)
+        throw Object.assign(Error('仅限本机 Dashboard 读取历史'),{statusCode:403})
+      return requestRemoteHub(vaultDir,action,payload,extra)
     case 'mindflow.readChat': {
       const remote = await callRemoteHubIfEnabled(vaultDir, 'mindflow.readChat', payload || {}, extra)
       if (remote) return remote

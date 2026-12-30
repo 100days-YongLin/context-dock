@@ -96,14 +96,11 @@
   #target-project, #target-workdir { width:calc(100% - 28px); margin:8px 14px 0; border:1px solid var(--border); border-radius:8px; padding:7px; background:var(--card); }
   #target-workdir { width:100%; margin:5px 0 0; color:var(--fg); font-size:14px; }
   .history-link,.history-note { align-self:center; font-size:12px; color:var(--muted); padding:6px 12px; }
-  .history-note[aria-busy=true]::before {
-    content:""; display:inline-block; width:10px; height:10px; margin-right:7px;
-    border:1.5px solid currentColor; border-right-color:transparent; border-radius:50%;
-    animation:spin360 .85s linear infinite;
+  /* Reserve the same line for slow reads and retries, even while empty. */
+  .history-note[data-history-edge] {
+    flex:none; height:30px; box-sizing:border-box; padding:0; line-height:30px; white-space:nowrap;
   }
-  @media (prefers-reduced-motion:reduce) {
-    .history-note[aria-busy=true]::before { animation:none; }
-  }
+  .history-note .history-link { line-height:16px; }
   .history-link { border:1px solid var(--border); border-radius:16px; color:var(--accent-fg); background:var(--recessed); }
   .history-link:hover { background:var(--accent-soft); }
   .history-link:disabled { opacity:.6; cursor:wait; }

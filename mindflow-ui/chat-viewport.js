@@ -90,6 +90,8 @@
           box.querySelector('[data-chat-row="'+CSS.escape(anchor.key)+'"],[data-opt-card="'+CSS.escape(anchor.key)+'"]');
         if (row) target=box.scrollTop+row.getBoundingClientRect().top-anchor.y;
       }
+      // WebKit truncates fractional scroll offsets on prepend.
+      if (prepend) target=Math.round(target);
       if (Math.abs(target-box.scrollTop)>=0.5) box.scrollTop=target;
       remember();
     }

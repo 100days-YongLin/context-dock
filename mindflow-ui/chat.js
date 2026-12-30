@@ -588,10 +588,19 @@
     const request=box.olderPending={key};
     box.olderFailed=null;
     const edge=box.querySelector('[data-history-edge]');
-    if (edge) { edge.textContent='正在读取更早记录…'; edge.setAttribute('aria-busy','true'); }
+    if (edge) {
+      edge.setAttribute('aria-busy','true');
+      if (retry) edge.querySelector('button')?.setAttribute('disabled','');
+    }
+    // Avoid a one-frame loading label when a local page resolves quickly.
+    const hint=setTimeout(()=>{
+      if (box.olderPending===request && edge?.isConnected && !retry)
+        edge.textContent='正在读取更早记录…';
+    },250);
     try {
       await refreshInspectorChat(false,true);
     } finally {
+      clearTimeout(hint);
       if (box.olderPending===request) {
         box.olderPending=null;
         if (key===historyPageKey(box.dataset.stream,box.history)) {
@@ -681,7 +690,7 @@
     function transcript(owner,current,chat,status) {
       const runtime=chatRuntime(current);
       const nav=chat.cursor ? '<div class="history-note" data-history-edge role="status">'+
-        (box.olderFailed===historyPageKey(stream,chat) ? historyRetry : '上滑查看更早记录')+'</div>'
+        (box.olderFailed===historyPageKey(stream,chat) ? historyRetry : '')+'</div>'
         : chat.epoch ? '<div class="history-note">已到 '+runtime+' 当前会话开头</div>'
         : chat.entries?.length>=100 ? '<div class="history-note">当前设备仅返回最近 100 条记录</div>' : '';
       return nav + renderChatStreamHtml(

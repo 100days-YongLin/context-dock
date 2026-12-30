@@ -195,6 +195,31 @@ for (const engine of ['chromium','webkit']) test('drawer history follows the lat
     t.diagnostic(phase+' top='+top+' gap='+distance)
     assert.ok(top>0 && Math.abs(distance)<=2 && (await position(p,text))?.visible,phase+' must show the last message')
   }
+  await t.test('fast prepend keeps every frame stable without flashing a loading hint',async t=>{
+    const gate=Promise.withResolvers(),paging={size:20,requests:[],wait:gate.promise}
+    t.after(()=>gate.resolve())
+    const {p,entries,rendered}=await fixture(t,browser,60,false,false,null,paging)
+    await p.locator(pane).evaluate(box=>{
+      const row=box.querySelector('article'),edge=box.querySelector('[data-history-edge]')
+      box.scrollTop=0
+      const y=row.getBoundingClientRect().top
+      window.samples=[]
+      function sample() {
+        window.samples.push([row.isConnected,row.getBoundingClientRect().top-y,edge.isConnected?edge.textContent:''])
+        if(window.samples.length<60) requestAnimationFrame(sample)
+      }
+      sample()
+    })
+    await p.waitForFunction(()=>!!document.querySelector("#ins-messages").olderPending)
+    await frames(p)
+    gate.resolve()
+    await rendered(entries[20].text)
+    await frames(p)
+    const samples=await p.evaluate(()=>window.samples)
+    t.diagnostic(JSON.stringify(samples.slice(0,8)))
+    assert.ok(samples.every(([mounted,shift])=>mounted && Math.abs(shift)<=0.51))
+    assert.ok(samples.every(([,,label])=>!label))
+  })
   await t.test('top scroll loads once, keeps the visible row and stops at the first record',async t=>{
     const gate=Promise.withResolvers(),paging={size:20,requests:[],wait:gate.promise}
     t.after(()=>gate.resolve())
@@ -205,6 +230,8 @@ for (const engine of ['chromium','webkit']) test('drawer history follows the lat
     await p.waitForFunction(()=>!!document.querySelector('#ins-messages').olderPending)
     await frames(p)
     const anchor=await position(p)
+    await p.getByText('正在读取更早记录…',{exact:true}).waitFor()
+    assert.ok(Math.abs((await position(p,anchor.text)).y-anchor.y)<1)
     await p.locator(pane).evaluate(b=>{for(let i=0;i<8;i++) b.dispatchEvent(new Event('scroll'))})
     await frames(p)
     gate.resolve()

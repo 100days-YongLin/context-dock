@@ -94,7 +94,6 @@ final class ComposerQueue extends LinearLayout {
         int count=raw instanceof Integer && (Integer)raw>=0?(Integer)raw:-1;
         boolean accepts=queueMode && Boolean.TRUE.equals(node.opt("canQueue")) && !issue;
         String label=issue?WorkspaceWidgets.queueLabel(node):count>=0?"待发 "+count:"数量未知";
-        if (issue && count==0) label+=" · 0";
         int images=WorkspaceProtocol.queuedImageCount(node);
         if (images>0) label=labelWithImages(node);
         List<String> snippets=queuePreviews(node,count);

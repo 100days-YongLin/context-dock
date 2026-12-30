@@ -521,8 +521,17 @@ final class WorkspaceProtocol {
         }
     }
 
+    // A previous turn can leave a dispatch lock after the last item is gone.
+    // Only suppress presentation for an explicit zero. Never grant write access.
+    static boolean emptyQueue(JSONObject node) {
+        return Integer.valueOf(0).equals(node.opt("queueCount")) && queuedImageCount(node)==0
+            && array(node,"queueItems").length()==0;
+    }
+
     static String guidance(JSONObject node, String state) {
         String hint = str(node,"guidance");
+        if (emptyQueue(node) && ("待发队列已暂停，请在 Mac 核对并恢复。".equals(hint)
+                || "消息正在排队，请等待送达，勿重复发送。".equals(hint))) hint="";
         if (!hint.isEmpty()) return hint;
         if (node.optBoolean("sessionBlocked")) return "派发已暂停，请在电脑核对会话。";
         if (node.optBoolean("hasPendingQuestion")) return "等待答复，请核对提问。";

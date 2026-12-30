@@ -78,10 +78,12 @@ final class ActiveTasks {
             // A waiting task can be awaiting approval rather than a user answer.
             waiting=Boolean.TRUE.equals(summary.opt("hasPendingQuestion"))
                 && !java.util.Arrays.asList("failed","interrupted","stopped","cancelled","offline").contains(live);
-            failed=summary.optBoolean("queueFailed") || summary.optBoolean("blocked")
+            failed=(summary.optBoolean("queueFailed") && !WorkspaceProtocol.emptyQueue(summary)) || summary.optBoolean("blocked")
                 || "failed".equals(live) || "blocked".equals(live) || "offline".equals(live);
             working=!waiting && "working".equals(live);
-            state=waiting?"waiting":failed && !"offline".equals(live) && !"blocked".equals(live)?"failed":
+            // Queue failures stay visible in the secondary label and issue filter.
+            // They do not change the status of the executing turn.
+            state=waiting?"waiting":working && !summary.optBoolean("blocked")?"working":failed && !"offline".equals(live) && !"blocked".equals(live)?"failed":
                 queued && summary.optBoolean("queuePaused") && "idle".equals(live)?"paused":live;
             long stamp=0;
             if (summary.opt("lastActivityAt") instanceof Number) stamp=summary.optLong("lastActivityAt",0);

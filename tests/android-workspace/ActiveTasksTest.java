@@ -80,6 +80,16 @@ public final class ActiveTasksTest {
         check(!same(snapshot,new JSONObject(snapshot.toString()).put("count",2)),"refresh count");
         // Round-trip the same 13-digit numeric values as the gateway, including a 1 ms tie-break.
         long ms=1_735_689_600_000L;
+        JSONObject stale=node("empty","s0","working",ms).put("queuePaused",true).put("queueFailed",true).put("queueCount",0);
+        Task active=new Task("A","",stale);
+        check(active.working && !active.failed && "working".equals(active.state),"empty queue cannot fail an active turn");
+        check(!WorkspaceWidgets.queueIssue(stale) && WorkspaceWidgets.queueLabel(stale).isEmpty(),"no empty failure badge");
+        stale.put("queueCount",1);
+        check(WorkspaceWidgets.queueIssue(stale) && WorkspaceWidgets.queueLabel(stale).equals("队列失败 · 1"),"real failure retained");
+        Task backlog=new Task("A","",stale);
+        check(backlog.working && backlog.failed && "working".equals(backlog.state),"separate turn from failed backlog");
+        stale.put("queueCount",0).put("liveState","failed");
+        check(new Task("A","",stale).failed,"real turn failure retained");
         JSONObject paused=node("paused","s1","idle",ms).put("queuePaused",true).put("queueCount",2);
         JSONObject pending=node("pending","s2","working",ms+1).put("hasPendingQuestion",true);
         JSONObject iso=node("iso","s3","done",0).put("lastActivityAt","2025-01-01T00:00:00Z");

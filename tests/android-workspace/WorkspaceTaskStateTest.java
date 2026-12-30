@@ -48,6 +48,13 @@ public final class WorkspaceTaskStateTest {
         WorkspaceTaskState task=new WorkspaceTaskState(running(),new JSONObject().put("state","done"));
         check(task.queue && task.running && task.issue("hello").isEmpty(),"snapshot overrides stale chat");
         check(task.warning(running()).isEmpty(),"queue capability needs no warning");
+        JSONObject empty=running().put("queueCount",0).put("queuePaused",true).put("queueFailed",true)
+            .put("guidance","待发队列已暂停，请在 Mac 核对并恢复。");
+        WorkspaceTaskState stale=new WorkspaceTaskState(empty,history);
+        check(stale.running && stale.warning(empty).isEmpty(),"ignore stale pause on running task");
+        denied(empty,history,"empty does not grant permission to send");
+        empty.put("sessionBlocked",true).put("guidance","投递未确认。");
+        check(new WorkspaceTaskState(empty,history).warning(empty).equals("投递未确认。"),"preserve delivery warning");
         String queued="消息正在排队，请等待送达，勿重复发送。";
         JSONObject waiting=running().put("guidance",queued);
         check(new WorkspaceTaskState(waiting,null).warning(waiting).equals(queued),"text-only host");

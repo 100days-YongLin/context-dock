@@ -1270,10 +1270,12 @@ public final class WorkspaceView extends FrameLayout {
         String hint=answer?"":task.warning(node);
         if (answered.contains(key)) hint="请在电脑核对此问题的答复状态。";
         if (pending && !answer && hint.isEmpty()) hint="请在电脑上核对提问和答复状态。";
-        if (task.paused && Boolean.TRUE.equals(node.opt("canResumeQueue")) && QueueControls.read(node)!=null)
+        if (task.paused && task.count>0 && !task.blocked && !task.unavailable && Boolean.TRUE.equals(node.opt("canResumeQueue")) && QueueControls.read(node)!=null)
             hint="队列已暂停，点开待发队列核对并恢复。";
         if (compose && hint.isEmpty()) {
-            if (task.failed || task.paused) hint="请在电脑核对并恢复队列。";
+            if ((task.failed || task.paused) && emptyQueue(node))
+                hint=task.running?"":"发送受限，请在 Mac 核对会话状态。";
+            else if (task.failed || task.paused) hint="请在电脑核对并恢复队列。";
             else hint=task.issue("");
         }
         if (unconfirmed(node)) hint="接手结果未确认，请核对执行机，勿重复发送。";

@@ -203,10 +203,11 @@ final class WorkspaceWidgets {
     }
 
     static boolean queueIssue(JSONObject node) {
-        return node.optBoolean("queueFailed") || node.optBoolean("queuePaused");
+        return !WorkspaceProtocol.emptyQueue(node) && (node.optBoolean("queueFailed") || node.optBoolean("queuePaused"));
     }
 
     static String queueLabel(JSONObject node) {
+        if (WorkspaceProtocol.emptyQueue(node)) return "";
         int count=Math.max(0,node.optInt("queueCount"));
         String suffix=count>0?" · "+count:"";
         if (node.optBoolean("queueFailed")) return "队列失败"+suffix;
